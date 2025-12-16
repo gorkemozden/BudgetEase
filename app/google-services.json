@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "230664146224",
+    "project_id": "budgetease-6889d",
+    "storage_bucket": "budgetease-6889d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:230664146224:android:bc6ae002888980da298cf5",
+        "android_client_info": {
+          "package_name": "com.example.budgetease"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-4DnOzTC2ZcwnAhGpXGWIGkYmIWW4w98"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
