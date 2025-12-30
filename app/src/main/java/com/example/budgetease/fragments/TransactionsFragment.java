@@ -37,6 +37,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
+import com.example.budgetease.utils.AppExecutors;
+import android.util.Log;
+
 public class TransactionsFragment extends Fragment implements TransactionAdapter.OnTransactionClickListener {
 
     private RecyclerView recyclerView;
@@ -50,7 +53,8 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
 
     @Nullable
     @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
+            @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_transactions, container, false);
 
         // Firebase Referansları
@@ -88,8 +92,10 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
                     }
                 }
             }
+
             @Override
-            public void onCancelled(@NonNull DatabaseError error) {}
+            public void onCancelled(@NonNull DatabaseError error) {
+            }
         });
     }
 
@@ -98,19 +104,32 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
         transactionRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
-                transactionList.clear();
-                for (DataSnapshot data : snapshot.getChildren()) {
-                    Transaction transaction = data.getValue(Transaction.class);
-                    transactionList.add(transaction);
-                }
-                // Listeyi ters çevir (En yeni en üstte olsun)
-                java.util.Collections.reverse(transactionList);
-                adapter.notifyDataSetChanged();
+                // Background Thread'de işlem yap
+                AppExecutors.getInstance().diskIO().execute(() -> {
+                    Log.d("Threading", "Loading transactions on: " + Thread.currentThread().getName());
+                    List<Transaction> tempList = new ArrayList<>();
+                    for (DataSnapshot data : snapshot.getChildren()) {
+                        Transaction transaction = data.getValue(Transaction.class);
+                        tempList.add(transaction);
+                    }
+                    // Listeyi ters çevir (En yeni en üstte olsun)
+                    java.util.Collections.reverse(tempList);
+
+                    // UI Güncellemesi için Main Thread'e dön
+                    AppExecutors.getInstance().mainThread().execute(() -> {
+                        Log.d("Threading", "Updating UI on: " + Thread.currentThread().getName());
+                        transactionList.clear();
+                        transactionList.addAll(tempList);
+                        adapter.notifyDataSetChanged();
+                    });
+                });
             }
 
             @Override
             public void onCancelled(@NonNull DatabaseError error) {
-                Toast.makeText(getContext(), "Error loading transactions", Toast.LENGTH_SHORT).show();
+                if (getContext() != null) {
+                    Toast.makeText(getContext(), "Error loading transactions", Toast.LENGTH_SHORT).show();
+                }
             }
         });
     }
@@ -127,7 +146,8 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
         builder.setView(dialogView);
 
         AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
 
         // View'ları bul
         EditText etTitle = dialogView.findViewById(R.id.et_trans_title);
@@ -139,7 +159,8 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
         Button btnCancel = dialogView.findViewById(R.id.btn_cancel_trans);
 
         // Spinner'ı Doldur
-        ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(getContext(), android.R.layout.simple_spinner_dropdown_item, categoryNames);
+        ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(getContext(),
+                android.R.layout.simple_spinner_dropdown_item, categoryNames);
         spinner.setAdapter(spinnerAdapter);
 
         // Düzenleme Modu Kontrolü
@@ -147,8 +168,10 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
             etTitle.setText(currentTransaction.getTitle());
             etAmount.setText(String.valueOf(currentTransaction.getAmount()));
 
-            if (currentTransaction.getType().equals("Income")) rbIncome.setChecked(true);
-            else rbExpense.setChecked(true);
+            if (currentTransaction.getType().equals("Income"))
+                rbIncome.setChecked(true);
+            else
+                rbExpense.setChecked(true);
 
             // Kategoriyi spinnerda seçili hale getir
             int spinnerPosition = spinnerAdapter.getPosition(currentTransaction.getCategory());
@@ -173,15 +196,26 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
 
             if (currentTransaction == null) {
                 // Yeni Kayıt
-                String id = transactionRef.push().getKey();
-                Transaction newTrans = new Transaction(id, title, amount, type, category, date);
-                transactionRef.child(id).setValue(newTrans);
-                Toast.makeText(getContext(), "Transaction Added", Toast.LENGTH_SHORT).show();
+                AppExecutors.getInstance().diskIO().execute(() -> {
+                    Log.d("Threading", "Saving transaction on: " + Thread.currentThread().getName());
+                    String id = transactionRef.push().getKey();
+                    Transaction newTrans = new Transaction(id, title, amount, type, category, date);
+                    transactionRef.child(id).setValue(newTrans);
+
+                    AppExecutors.getInstance().mainThread().execute(
+                            () -> Toast.makeText(getContext(), "Transaction Added", Toast.LENGTH_SHORT).show());
+                });
             } else {
                 // Güncelleme (Tarihi güncellemiyoruz, eskisi kalıyor)
-                Transaction updatedTrans = new Transaction(currentTransaction.getId(), title, amount, type, category, currentTransaction.getDate());
-                transactionRef.child(currentTransaction.getId()).setValue(updatedTrans);
-                Toast.makeText(getContext(), "Transaction Updated", Toast.LENGTH_SHORT).show();
+                AppExecutors.getInstance().diskIO().execute(() -> {
+                    Log.d("Threading", "Updating transaction on: " + Thread.currentThread().getName());
+                    Transaction updatedTrans = new Transaction(currentTransaction.getId(), title, amount, type,
+                            category, currentTransaction.getDate());
+                    transactionRef.child(currentTransaction.getId()).setValue(updatedTrans);
+
+                    AppExecutors.getInstance().mainThread().execute(
+                            () -> Toast.makeText(getContext(), "Transaction Updated", Toast.LENGTH_SHORT).show());
+                });
             }
             dialog.dismiss();
         });
@@ -192,21 +226,28 @@ public class TransactionsFragment extends Fragment implements TransactionAdapter
 
     // --- Silme Dialogu ---
     private void showDeleteDialog(Transaction transaction) {
-        // Categories kısmında oluşturduğumuz dialog_delete.xml dosyasını burada da kullanabiliriz!
+        // Categories kısmında oluşturduğumuz dialog_delete.xml dosyasını burada da
+        // kullanabiliriz!
         // Tasarım aynı olduğu için tekrar kod yazmaya gerek yok.
         AlertDialog.Builder builder = new AlertDialog.Builder(getContext());
         View dialogView = LayoutInflater.from(getContext()).inflate(R.layout.dialog_delete, null);
         builder.setView(dialogView);
 
         AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
 
         Button btnConfirm = dialogView.findViewById(R.id.btn_confirm_delete);
         Button btnCancel = dialogView.findViewById(R.id.btn_cancel_delete);
 
         btnConfirm.setOnClickListener(v -> {
-            transactionRef.child(transaction.getId()).removeValue();
-            Toast.makeText(getContext(), "Transaction Deleted", Toast.LENGTH_SHORT).show();
+            AppExecutors.getInstance().diskIO().execute(() -> {
+                Log.d("Threading", "Deleting transaction on: " + Thread.currentThread().getName());
+                transactionRef.child(transaction.getId()).removeValue();
+
+                AppExecutors.getInstance().mainThread()
+                        .execute(() -> Toast.makeText(getContext(), "Transaction Deleted", Toast.LENGTH_SHORT).show());
+            });
             dialog.dismiss();
         });
 

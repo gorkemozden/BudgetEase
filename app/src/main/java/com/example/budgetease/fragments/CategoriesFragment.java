@@ -29,6 +29,8 @@ import com.google.firebase.database.ValueEventListener;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.example.budgetease.utils.AppExecutors;
+import android.util.Log;
 
 public class CategoriesFragment extends Fragment implements CategoryAdapter.OnCategoryClickListener {
 
@@ -43,7 +45,8 @@ public class CategoriesFragment extends Fragment implements CategoryAdapter.OnCa
 
     @Nullable
     @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
+            @Nullable Bundle savedInstanceState) {
         // 1. Tasarımı Bağla (fragment_categories.xml)
         View view = inflater.inflate(R.layout.fragment_categories, container, false);
 
@@ -55,7 +58,8 @@ public class CategoriesFragment extends Fragment implements CategoryAdapter.OnCa
         recyclerView = view.findViewById(R.id.recycler_categories);
         recyclerView.setLayoutManager(new LinearLayoutManager(getContext()));
         categoryList = new ArrayList<>();
-        // Adapter'ı oluştururken "this" diyerek tıklama olaylarını bu sayfada yöneteceğimizi söylüyoruz
+        // Adapter'ı oluştururken "this" diyerek tıklama olaylarını bu sayfada
+        // yöneteceğimizi söylüyoruz
         adapter = new CategoryAdapter(categoryList, this);
         recyclerView.setAdapter(adapter);
 
@@ -71,25 +75,35 @@ public class CategoriesFragment extends Fragment implements CategoryAdapter.OnCa
 
     // --- GÖREV 1: Verileri Firebase'den Çekme ---
     private void loadCategories() {
-        // addValueEventListener: Veritabanını canlı dinler. Değişiklik olursa anında çalışır.
+        // addValueEventListener: Veritabanını canlı dinler. Değişiklik olursa anında
+        // çalışır.
         databaseRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
-                categoryList.clear(); // Listeyi temizle (üst üste eklenmesin diye)
+                // Background Thread'de işlem yap
+                AppExecutors.getInstance().diskIO().execute(() -> {
+                    Log.d("Threading", "Loading categories on: " + Thread.currentThread().getName());
+                    List<Category> tempList = new ArrayList<>();
+                    for (DataSnapshot data : snapshot.getChildren()) {
+                        Category category = data.getValue(Category.class);
+                        tempList.add(category);
+                    }
 
-                // Gelen verileri tek tek gez
-                for (DataSnapshot data : snapshot.getChildren()) {
-                    Category category = data.getValue(Category.class);
-                    categoryList.add(category);
-                }
-
-                // Adapter'a haber ver: "Veri değişti, listeyi yenile!"
-                adapter.notifyDataSetChanged();
+                    // UI Güncellemesi için Main Thread'e dön
+                    AppExecutors.getInstance().mainThread().execute(() -> {
+                        Log.d("Threading", "Updating Categories UI on: " + Thread.currentThread().getName());
+                        categoryList.clear();
+                        categoryList.addAll(tempList);
+                        adapter.notifyDataSetChanged();
+                    });
+                });
             }
 
             @Override
             public void onCancelled(@NonNull DatabaseError error) {
-                Toast.makeText(getContext(), "Failed to load categories", Toast.LENGTH_SHORT).show();
+                if (getContext() != null) {
+                    Toast.makeText(getContext(), "Failed to load categories", Toast.LENGTH_SHORT).show();
+                }
             }
         });
     }
@@ -147,16 +161,26 @@ public class CategoriesFragment extends Fragment implements CategoryAdapter.OnCa
 
             if (currentCategory == null) {
                 // --- YENİ EKLEME ---
-                String id = databaseRef.push().getKey(); // Yeni rastgele ID oluştur
-                Category newCategory = new Category(id, name, selectedColor);
-                databaseRef.child(id).setValue(newCategory); // Firebase'e yaz
-                Toast.makeText(getContext(), "Category Added", Toast.LENGTH_SHORT).show();
+                AppExecutors.getInstance().diskIO().execute(() -> {
+                    Log.d("Threading", "Saving category on: " + Thread.currentThread().getName());
+                    String id = databaseRef.push().getKey();
+                    Category newCategory = new Category(id, name, selectedColor);
+                    databaseRef.child(id).setValue(newCategory);
+
+                    AppExecutors.getInstance().mainThread()
+                            .execute(() -> Toast.makeText(getContext(), "Category Added", Toast.LENGTH_SHORT).show());
+                });
             } else {
                 // --- GÜNCELLEME ---
-                String id = currentCategory.getId();
-                Category updatedCategory = new Category(id, name, selectedColor);
-                databaseRef.child(id).setValue(updatedCategory); // Var olan ID üzerine yaz
-                Toast.makeText(getContext(), "Category Updated", Toast.LENGTH_SHORT).show();
+                AppExecutors.getInstance().diskIO().execute(() -> {
+                    Log.d("Threading", "Updating category on: " + Thread.currentThread().getName());
+                    String id = currentCategory.getId();
+                    Category updatedCategory = new Category(id, name, selectedColor);
+                    databaseRef.child(id).setValue(updatedCategory);
+
+                    AppExecutors.getInstance().mainThread()
+                            .execute(() -> Toast.makeText(getContext(), "Category Updated", Toast.LENGTH_SHORT).show());
+                });
             }
             dialog.dismiss();
         });
@@ -182,9 +206,14 @@ public class CategoriesFragment extends Fragment implements CategoryAdapter.OnCa
 
         btnConfirm.setOnClickListener(v -> {
             // Firebase'den sil
-            databaseRef.child(category.getId()).removeValue()
-                    .addOnSuccessListener(aVoid -> Toast.makeText(getContext(), "Category Deleted", Toast.LENGTH_SHORT).show())
-                    .addOnFailureListener(e -> Toast.makeText(getContext(), "Error deleting", Toast.LENGTH_SHORT).show());
+            AppExecutors.getInstance().diskIO().execute(() -> {
+                Log.d("Threading", "Deleting category on: " + Thread.currentThread().getName());
+                databaseRef.child(category.getId()).removeValue()
+                        .addOnSuccessListener(aVoid -> AppExecutors.getInstance().mainThread().execute(
+                                () -> Toast.makeText(getContext(), "Category Deleted", Toast.LENGTH_SHORT).show()))
+                        .addOnFailureListener(e -> AppExecutors.getInstance().mainThread().execute(
+                                () -> Toast.makeText(getContext(), "Error deleting", Toast.LENGTH_SHORT).show()));
+            });
             dialog.dismiss();
         });
 
